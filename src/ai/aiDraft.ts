@@ -86,7 +86,7 @@ const normalize = async (a: DraftInput, requireContact: boolean) => {
 
   const guests = Math.round(Number(a.guests)) || 0;
   if (!guests) missing.push("guest count");
-  // 25 seated; 26–30 is a standing (cocktail-style) event; more than the capacity → Large Events
+  // 25 seated; 26–50 is a standing (cocktail-style) event; more than the capacity → Large Events
   if (guests > pricing.maxGuestCapacity) problems.push(`Over capacity (${pricing.maxGuestCapacity} guests) — use the Large Events process.`);
   const seating = !guests ? undefined : a.seating === "standing" || guests > SEATED_CAPACITY ? "standing" : "seated";
 
@@ -94,10 +94,9 @@ const normalize = async (a: DraftInput, requireContact: boolean) => {
   const phone = normalizeDraftPhone(a.phone) || undefined;
   const emailRaw = (a.email || "").trim().toLowerCase();
   const email = EMAIL_RE.test(emailRaw) ? emailRaw : undefined;
-  if (requireContact) {
-    if (!fullName || fullName.split(" ").length < 2) missing.push("full name (first and last)");
-    if (!phone) missing.push("mobile phone number");
-  }
+  // Name and phone are optional in the DM (the profile name is used; the checkout page verifies the phone).
+  // A phone that was given but is invalid is still reported so the bot can ask again.
+  if (requireContact && a.phone && !phone) problems.push("That mobile number doesn't look valid (need 10 digits, US).");
   if (emailRaw && !email) problems.push("That email doesn't look valid.");
 
   const needDj = bool(a.dj);

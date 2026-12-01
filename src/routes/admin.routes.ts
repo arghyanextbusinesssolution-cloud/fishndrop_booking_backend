@@ -32,7 +32,7 @@ import {
   updateUser
 } from "../controllers/admin.controller";
 import { getAdminBookingOverview, getAdminCelebrations } from "../controllers/guestPass.controller";
-import { getDataCenter, exportDataCenter } from "../controllers/dataCenter.controller";
+import { getDataCenter, exportDataCenter, getDataCenterContact } from "../controllers/dataCenter.controller";
 import { updateBookingMenu, rescheduleBooking } from "../controllers/booking";
 import adminOnly, { staffOrAdminOnly } from "../middleware/admin.middleware";
 import { listAuditLogs } from "../controllers/audit.controller";
@@ -82,6 +82,7 @@ router.get("/celebrations", getAdminCelebrations);
 // Data Center: customer contacts for marketing (admin / owner only)
 router.get("/data-center", adminOnly, getDataCenter);
 router.get("/data-center/export", adminOnly, exportDataCenter);
+router.get("/data-center/contact", adminOnly, getDataCenterContact);
 router.patch("/bookings/:id/verify-zelle", verifyAdminZelleBooking);
 router.patch("/bookings/:id/mark-paid", markBookingFullyPaid);
 router.patch("/bookings/:id/offer", updateBookingOfferPrice);

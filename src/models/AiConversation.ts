@@ -113,6 +113,8 @@ export interface IAiConversation extends Document {
   processedMessageIds: string[];
   lastInboundAt?: Date;
   lastReplyAt?: Date;
+  /** When the one-time "still there?" follow-up was sent (silence > 5 min after our reply). */
+  idleNudgeSentAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -212,7 +214,8 @@ const aiConversationSchema = new Schema<IAiConversation>(
     linkSharedAt: Date,
     processedMessageIds: { type: [String], default: [] },
     lastInboundAt: Date,
-    lastReplyAt: Date
+    lastReplyAt: Date,
+    idleNudgeSentAt: Date
   },
   { timestamps: true }
 );

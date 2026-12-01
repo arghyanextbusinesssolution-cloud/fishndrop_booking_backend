@@ -24,9 +24,9 @@ export const CONTACT = {
   address: "1007 Hegeman Avenue, Brooklyn, NY 11208"
 };
 
-/** Venue capacity: 25 guests seated, up to 30 standing (the admin "max guest capacity" can only lower the total). */
+/** Venue capacity: 25 guests seated, up to 50 standing (the admin "max guest capacity" can only lower the total). */
 export const SEATED_CAPACITY = 25;
-export const STANDING_CAPACITY = 30;
+export const STANDING_CAPACITY = 50;
 
 /** Fixed links from the Tropica AI master prompt (override in .env if they ever change). */
 export const EXTERNAL_LINKS = {
@@ -51,7 +51,7 @@ export const getPricing = async (): Promise<Pricing> => {
   const s: any = await (SystemSettings as any).getSettings();
   return {
     venueBasePrice: s.venueBasePrice ?? 800,
-    // The admin setting, never above the room's 30 (standing) limit
+    // The admin setting, never above the room's 50 (standing) limit
     maxGuestCapacity: Math.min(s.maxGuestCapacity ?? STANDING_CAPACITY, STANDING_CAPACITY),
     extraHourPrice: s.extraHourPrice ?? 125,
     djPrice: s.djPrice ?? 300,

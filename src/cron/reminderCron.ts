@@ -13,6 +13,7 @@ import { cleanupExpiredPendingBookings } from "../utils/cleanupExpiredBookings";
 import { reconcileCalendar } from "../services/calendarSync.service";
 import { isGoogleCalendarEnabled } from "../services/googleCalendar.service";
 import { scheduleAvailabilitySync } from "../integrations/ghl/triggers/availability/availabilityUpdated.trigger";
+import { runIdleNudge } from "../ai/idleNudge";
 
 export const startReminderCron = () => {
     logger.info("Initializing 72-hour email reminder & 15-min unpaid booking cleanup cron jobs...");
@@ -26,6 +27,9 @@ export const startReminderCron = () => {
 
     // GHL AI: re-publish the next-90-days blocked slots daily (6 AM NY) so the window rolls forward
     cron.schedule("0 6 * * *", () => scheduleAvailabilitySync("daily_refresh"), { timezone: "America/New_York" });
+
+    // DM bot: one follow-up (booking link + walkthrough + team number) when a customer goes quiet 5 min
+    cron.schedule("* * * * *", () => void runIdleNudge());
 
     // Auto-cleanup unpaid pending draft bookings every 2 minutes
     cron.schedule("*/2 * * * *", async () => {

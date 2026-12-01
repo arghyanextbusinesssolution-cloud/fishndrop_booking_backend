@@ -18,7 +18,7 @@ export interface ISystemSettings extends Document {
   venueBasePrice: number; // Default: $800 flat for 5 hours (any guest count up to capacity)
   /** @deprecated Legacy per-guest rate ($50). No longer used for pricing; kept for history. */
   perGuestPrice: number;
-  maxGuestCapacity: number; // Default and hard limit: 30 guests (25 seated, up to 30 standing)
+  maxGuestCapacity: number; // Default and hard limit: 50 guests (25 seated, up to 50 standing)
 
   // Venue Add-on Rates
   djPrice: number; // Default: $300
@@ -37,11 +37,13 @@ export interface ISystemSettings extends Document {
   updatedAt: Date;
 }
 
-const CURRENT_PRICING_VERSION = 4;
+const CURRENT_PRICING_VERSION = 5;
 
-/** The room seats 25; up to 30 standing. No booking or setting may go above 30. */
+/** The room seats 25; up to 50 standing. No booking or setting may go above 50. */
 export const VENUE_SEATED_GUESTS = 25;
-export const VENUE_MAX_GUESTS = 30;
+export const VENUE_MAX_GUESTS = 50;
+/** The previous standing limit — settings still on it are moved up to the new one. */
+const PREVIOUS_MAX_GUESTS = 30;
 export const DEFAULT_VENUE_BASE_PRICE = 800;
 
 const auditEntrySchema =new Schema<IAuditEntry>(
@@ -157,6 +159,18 @@ systemSettingsSchema.statics.getSettings = async function (): Promise<ISystemSet
         notes: `Standing option restored: ${VENUE_SEATED_GUESTS} seated, up to ${VENUE_MAX_GUESTS} standing`
       });
     }
+    // v5: standing capacity raised from 30 to 50 (a capacity an admin lowered on purpose is kept)
+    if ((settings.pricingVersion ?? 0) < 5 && (!settings.maxGuestCapacity || settings.maxGuestCapacity === PREVIOUS_MAX_GUESTS)) {
+      const previous = settings.maxGuestCapacity;
+      settings.maxGuestCapacity = VENUE_MAX_GUESTS;
+      settings.auditHistory.push({
+        modifiedBy: "system",
+        modifiedByName: "System Migration",
+        modifiedAt: new Date(),
+        changes: { maxGuestCapacity: { previous, current: VENUE_MAX_GUESTS } },
+        notes: `Standing capacity raised: ${VENUE_SEATED_GUESTS} seated, up to ${VENUE_MAX_GUESTS} standing`
+      });
+    }
     settings.pricingVersion = CURRENT_PRICING_VERSION;
     await settings.save();
   }
@@ -168,7 +182,7 @@ systemSettingsSchema.statics.getSettings = async function (): Promise<ISystemSet
 
 /**
  * Venue rental before add-ons: one flat price for the first 5 hours + each extra hour.
- * The guest count does not change the price (it only has to fit the room: 25 seated / 30 standing).
+ * The guest count does not change the price (it only has to fit the room: 25 seated / 50 standing).
  */
 export const venueRentalCost = (
   s: { venueBasePrice?: number; extraHourPrice?: number },

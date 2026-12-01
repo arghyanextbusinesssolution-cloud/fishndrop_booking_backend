@@ -1737,7 +1737,7 @@ export const updateSystemSettings = async (req: Request, res: Response, next: Ne
     }
     if (req.body.maxGuestCapacity !== undefined) {
       const num = Number(req.body.maxGuestCapacity);
-      // 25 seated / 30 standing — the capacity can be lowered but never raised above 30
+      // 25 seated / 50 standing — the capacity can be lowered but never raised above 50
       updateField("maxGuestCapacity", num, (n) => Number.isInteger(n) && n >= 1 && n <= VENUE_MAX_GUESTS);
     }
     if (req.body.djPrice !== undefined) {
