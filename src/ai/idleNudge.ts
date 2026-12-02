@@ -17,6 +17,8 @@ import { CONTACT, siteLinks } from "./knowledge";
 
 /** Only look at silences that just passed the limit — never sweep through older chats (e.g. after a restart). */
 const WINDOW_MINUTES = 10;
+/** A follow-up that fails to deliver is retried on the next runs, at most this many tries in total. */
+const MAX_ATTEMPTS = 3;
 
 export const idleNudgeMessage = (): string => {
   const links = siteLinks();
@@ -37,8 +39,9 @@ export const runIdleNudge = async (): Promise<void> => {
     const filter = {
       // new chats only
       createdAt: { $gte: new Date(s.aiFollowUpStartedAt) },
-      // one follow-up per chat, ever
+      // one follow-up per chat, ever (a failed delivery frees it again, up to MAX_ATTEMPTS)
       idleNudgeSentAt: { $exists: false },
+      idleNudgeAttempts: { $not: { $gte: MAX_ATTEMPTS } },
       aiPaused: { $ne: true },
       lastInboundAt: { $exists: true },
       lastReplyAt: { $lte: new Date(now - minutes * 60_000), $gte: new Date(now - (minutes + WINDOW_MINUTES) * 60_000) },
@@ -56,10 +59,14 @@ export const runIdleNudge = async (): Promise<void> => {
       }
     };
 
+    // Chats tried in this run — a failed one is retried on the NEXT run (1 min later), not instantly
+    const tried: any[] = [];
     for (let i = 0; i < 50; i++) {
       // Claim atomically so two server instances never double-send
-      const conv = await AiConversation.findOneAndUpdate(filter, { $set: { idleNudgeSentAt: new Date() } }, { new: true });
+      const query: Record<string, unknown> = { ...filter, _id: { $nin: tried } };
+      const conv = await AiConversation.findOneAndUpdate(query, { $set: { idleNudgeSentAt: new Date() } }, { new: true });
       if (!conv) break;
+      tried.push(conv._id);
 
       const message = idleNudgeMessage();
       const sent = await deliverReply(conv.contactId, conv.channel, message).catch(() => false);
@@ -70,7 +77,9 @@ export const runIdleNudge = async (): Promise<void> => {
         );
         logger.info("[AI] no-reply follow-up sent", { contactId: conv.contactId });
       } else {
-        logger.warn("[AI] no-reply follow-up not delivered", { contactId: conv.contactId });
+        // Not delivered: release the claim so the next run retries (counted, so it can't loop forever)
+        await AiConversation.updateOne({ _id: conv._id }, { $unset: { idleNudgeSentAt: 1 }, $inc: { idleNudgeAttempts: 1 } });
+        logger.warn("[AI] no-reply follow-up not delivered — will retry", { contactId: conv.contactId, channel: conv.channel });
       }
     }
   } catch (err: any) {

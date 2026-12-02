@@ -108,26 +108,51 @@ export const splitForDm = (text: string, max = MAX_DM): string[] => {
 };
 
 export const sendSocialReply = async (contactId: string, channel: string, message: string): Promise<boolean> => {
-  const type = ghlMessageType(channel);
+  let type = ghlMessageType(channel);
   if (!hasGhlApi() || !type) {
     console.log(`[AI] ❌ Not sent via GHL API — ${!hasGhlApi() ? "GHL_API_TOKEN missing" : `unknown channel "${channel}"`}`);
     return false;
   }
   const chunks = splitForDm(message);
   for (const [i, chunk] of chunks.entries()) {
-    const body = { type, contactId, message: chunk };
     console.log(`\n[AI] ➡️  SENDING reply${chunks.length > 1 ? ` (part ${i + 1}/${chunks.length})` : ""} via GHL API (POST /conversations/messages):`);
-    console.log(JSON.stringify(body, null, 2));
+    console.log(JSON.stringify({ type, contactId, message: chunk }, null, 2));
     try {
-      const text = await ghlFetch("/conversations/messages", body);
+      const text = await ghlFetch("/conversations/messages", { type, contactId, message: chunk });
       console.log("[AI] ⬅️  GHL API RESPONSE: OK", text.slice(0, 500));
     } catch (err: any) {
+      // The first message of a brand-new chat can arrive without its app, and GHL may not have indexed the
+      // conversation yet — so a Facebook chat can be guessed as Instagram (or the other way round).
+      // On the first part, try the other app once; if that works, remember it for this chat.
+      const other: "IG" | "FB" = type === "IG" ? "FB" : "IG";
+      if (i === 0) {
+        try {
+          const text = await ghlFetch("/conversations/messages", { type: other, contactId, message: chunk });
+          console.log(`[AI] ⬅️  GHL API RESPONSE: OK on ${other} (was sent as ${type} first)`, text.slice(0, 300));
+          logger.warn("[AI] reply channel corrected", { contactId, from: type, to: other });
+          type = other;
+          await saveChannel(contactId, other === "FB" ? "facebook" : "instagram");
+          continue;
+        } catch {
+          /* both failed — report the original error below */
+        }
+      }
       console.log("[AI] ❌ GHL API RESPONSE: FAILED", err?.message);
       logger.error("[AI] GHL send reply failed", { contactId, channel, part: i + 1, error: err?.message });
       return false;
     }
   }
   return true;
+};
+
+/** Remember the app that actually worked, so later replies and the follow-up go there directly. */
+const saveChannel = async (contactId: string, channel: "facebook" | "instagram") => {
+  try {
+    const { default: AiConversation } = await import("../models/AiConversation");
+    await AiConversation.updateOne({ contactId }, { $set: { channel } });
+  } catch (err: any) {
+    logger.warn("[AI] could not save corrected channel", { contactId, error: err?.message });
+  }
 };
 
 /**

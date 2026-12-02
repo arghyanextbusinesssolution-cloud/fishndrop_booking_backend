@@ -93,7 +93,12 @@ export const ghlInboundMessage = async (req: Request, res: Response, next: NextF
 
     // Channel not in the webhook → ask GHL (newest conversation), then this chat's saved channel, then Instagram
     if (!m.channel) {
-      const fromGhl = await lookupContactChannel(m.contactId);
+      // A brand-new chat may not be searchable in GHL for a moment — retry briefly before guessing
+      let fromGhl = await lookupContactChannel(m.contactId);
+      for (let i = 0; !fromGhl && i < 2; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        fromGhl = await lookupContactChannel(m.contactId);
+      }
       const saved = fromGhl ? null : await AiConversation.findOne({ contactId: m.contactId }).select("channel").lean();
       m.channel = fromGhl || (saved?.channel === "facebook" || saved?.channel === "instagram" ? saved.channel : "") || "instagram";
       console.log(`[AI] Channel not in webhook → ${m.channel} (${fromGhl ? "from GHL conversation" : saved ? "saved chat" : "default"})`);

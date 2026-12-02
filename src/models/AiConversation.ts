@@ -115,6 +115,8 @@ export interface IAiConversation extends Document {
   lastReplyAt?: Date;
   /** When the one-time "still there?" follow-up was sent (silence > 5 min after our reply). */
   idleNudgeSentAt?: Date;
+  /** Failed follow-up deliveries (retried up to 3 times) */
+  idleNudgeAttempts?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -215,7 +217,8 @@ const aiConversationSchema = new Schema<IAiConversation>(
     processedMessageIds: { type: [String], default: [] },
     lastInboundAt: Date,
     lastReplyAt: Date,
-    idleNudgeSentAt: Date
+    idleNudgeSentAt: Date,
+    idleNudgeAttempts: Number
   },
   { timestamps: true }
 );
