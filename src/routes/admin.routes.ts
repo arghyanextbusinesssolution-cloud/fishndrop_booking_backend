@@ -33,6 +33,7 @@ import {
 } from "../controllers/admin.controller";
 import { getAdminBookingOverview, getAdminCelebrations } from "../controllers/guestPass.controller";
 import { getDataCenter, exportDataCenter, getDataCenterContact } from "../controllers/dataCenter.controller";
+import { getEnvSettings, updateEnvSettings } from "../controllers/envSettings.controller";
 import { updateBookingMenu, rescheduleBooking } from "../controllers/booking";
 import adminOnly, { staffOrAdminOnly } from "../middleware/admin.middleware";
 import { listAuditLogs } from "../controllers/audit.controller";
@@ -83,6 +84,10 @@ router.get("/celebrations", getAdminCelebrations);
 router.get("/data-center", adminOnly, getDataCenter);
 router.get("/data-center/export", adminOnly, exportDataCenter);
 router.get("/data-center/contact", adminOnly, getDataCenterContact);
+
+// Environment: backend settings the admin can fill in when the server's .env doesn't set them (admin only)
+router.get("/env", adminOnly, getEnvSettings);
+router.put("/env", adminOnly, updateEnvSettings);
 router.patch("/bookings/:id/verify-zelle", verifyAdminZelleBooking);
 router.patch("/bookings/:id/mark-paid", markBookingFullyPaid);
 router.patch("/bookings/:id/offer", updateBookingOfferPrice);

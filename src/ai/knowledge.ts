@@ -28,15 +28,23 @@ export const CONTACT = {
 export const SEATED_CAPACITY = 25;
 export const STANDING_CAPACITY = 50;
 
-/** Fixed links from the Tropica AI master prompt (override in .env if they ever change). */
+/** Links the bot sends. Read live, so .env or Admin → Environment changes apply without a restart. */
 export const EXTERNAL_LINKS = {
   /** IN-PERSON walkthrough calendar — only shared when the customer explicitly asks to visit in person. */
-  walkthrough: process.env.AI_WALKTHROUGH_URL || "https://api.leadconnectorhq.com/widget/bookings/walk-through-calendar-2",
+  get walkthrough() {
+    return process.env.AI_WALKTHROUGH_URL || "https://api.leadconnectorhq.com/widget/bookings/walk-through-calendar-2";
+  },
   /** VIRTUAL tour (video / video-call booking). The default tour offer. Empty → gallery + team arranges a live video tour. */
-  virtualTour: process.env.AI_VIRTUAL_TOUR_URL || "",
+  get virtualTour() {
+    return process.env.AI_VIRTUAL_TOUR_URL || "";
+  },
   /** Where the AI sends people who ask for photos, pictures or assets of the venue. */
-  gallery: process.env.AI_GALLERY_URL || "https://www.tropica.nyc/gallery/",
-  partnerships: process.env.AI_PARTNERSHIP_URL || "https://sites.leadconnectorhq.com/preview/DD3E3pIVVr7o7QItcyHx"
+  get gallery() {
+    return process.env.AI_GALLERY_URL || "https://www.tropica.nyc/gallery/";
+  },
+  get partnerships() {
+    return process.env.AI_PARTNERSHIP_URL || "https://sites.leadconnectorhq.com/preview/DD3E3pIVVr7o7QItcyHx";
+  }
 };
 
 export interface Pricing {

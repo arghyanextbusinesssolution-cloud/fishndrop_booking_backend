@@ -10,6 +10,7 @@ import rateLimit from "express-rate-limit";
 import morgan from "morgan";
 import mongoose from "mongoose";
 import connectDB from "./config/db";
+import { applyStoredEnv } from "./services/runtimeEnv";
 import logger from "./config/logger";
 import errorMiddleware from "./middleware/error.middleware";
 import timeoutMiddleware from "./middleware/timeout.middleware";
@@ -46,6 +47,8 @@ if (!process.env.STRIPE_SECRET_KEY?.trim() && !process.env.STRIPE_SECRET?.trim()
 }
 
 void connectDB();
+// Admin → Environment values fill in anything the server's .env leaves empty (queries wait for the DB connection)
+void applyStoredEnv();
 
 app.use(
   helmet({

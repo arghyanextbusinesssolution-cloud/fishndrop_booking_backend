@@ -26,6 +26,26 @@ export const idleNudgeMessage = (): string => {
 };
 
 let running = false;
+let repaired = false;
+
+/**
+ * One-time repair (runs once per server start, safe to repeat): before delivery failures were retried, a
+ * failed follow-up still counted as "sent", so that chat could never get one. A follow-up that really went
+ * out is saved in the chat's messages — if it isn't there, the claim was a failed send: free it again.
+ */
+const repairFailedClaims = async () => {
+  if (repaired) return;
+  repaired = true;
+  const r = await AiConversation.updateMany(
+    {
+      idleNudgeSentAt: { $exists: true },
+      idleNudgeAttempts: { $exists: false },
+      messages: { $not: { $elemMatch: { role: "assistant", content: { $regex: "^Just checking in" } } } }
+    },
+    { $unset: { idleNudgeSentAt: 1 }, $set: { idleNudgeAttempts: 1 } }
+  );
+  if (r.modifiedCount) logger.info(`[AI] freed ${r.modifiedCount} follow-up(s) that had failed to deliver`);
+};
 
 export const runIdleNudge = async (): Promise<void> => {
   if (running) return;
@@ -33,6 +53,7 @@ export const runIdleNudge = async (): Promise<void> => {
   try {
     const s: any = await (SystemSettings as any).getSettings();
     if (!s.aiFollowUpEnabled || !s.aiFollowUpStartedAt) return;
+    await repairFailedClaims();
     const minutes = Math.min(60, Math.max(1, Number(s.aiFollowUpMinutes) || 3));
 
     const now = Date.now();
