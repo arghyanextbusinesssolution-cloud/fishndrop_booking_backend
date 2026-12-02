@@ -1,43 +1,57 @@
 import logger from "../config/logger";
 import AiConversation from "../models/AiConversation";
+import SystemSettings from "../models/SystemSettings";
 import { deliverReply } from "./ghlMessaging";
-import { CONTACT, EXTERNAL_LINKS, siteLinks } from "./knowledge";
+import { CONTACT, siteLinks } from "./knowledge";
 
 /**
- * "Still there?" follow-up for DM chats: when the customer goes quiet for 5 minutes after our reply,
- * send ONE message with the booking link, the walkthrough link and the team's number.
- * Sent at most once per silence (a new customer message re-arms it). Off with AI_IDLE_NUDGE_ENABLED=false.
+ * "No reply" follow-up for DM chats. Controlled from Admin → Settings (on/off + minutes).
+ *
+ * Rules:
+ * - Only chats that STARTED after the follow-up was switched on (old conversations never get one).
+ * - At most ONE follow-up per chat, ever.
+ * - Sent when the customer goes quiet for N minutes after the bot's reply.
+ * - Skipped when the bot already sent the booking link after their last message (e.g. they said "no thanks"),
+ *   when a checkout/booking exists, when the bot is paused, or when a team callback is already requested.
  */
-const IDLE_MINUTES = Number(process.env.AI_IDLE_NUDGE_MINUTES) || 5;
-/** Don't nudge chats that went quiet long ago (e.g. right after a server restart). */
-const MAX_AGE_MINUTES = 60;
 
-export const isIdleNudgeEnabled = () => (process.env.AI_IDLE_NUDGE_ENABLED || "true").toLowerCase() !== "false";
+/** Only look at silences that just passed the limit — never sweep through older chats (e.g. after a restart). */
+const WINDOW_MINUTES = 10;
 
 export const idleNudgeMessage = (): string => {
   const links = siteLinks();
-  return `Just checking in! 😊 Whenever you're ready, you can book your event here: ${links.venue}\nWant to see the space first? Schedule a walkthrough: ${EXTERNAL_LINKS.walkthrough}\nOr call our team at ${CONTACT.phone} — we're happy to help!`;
+  return `Just checking in! 😊 Whenever you're ready, you can book your event here: ${links.venue}\nQuestions? Call Tropica at ${CONTACT.phone} — we're happy to help!`;
 };
 
 let running = false;
 
 export const runIdleNudge = async (): Promise<void> => {
-  if (!isIdleNudgeEnabled() || running) return;
+  if (running) return;
   running = true;
   try {
+    const s: any = await (SystemSettings as any).getSettings();
+    if (!s.aiFollowUpEnabled || !s.aiFollowUpStartedAt) return;
+    const minutes = Math.min(60, Math.max(1, Number(s.aiFollowUpMinutes) || 3));
+
     const now = Date.now();
     const filter = {
+      // new chats only
+      createdAt: { $gte: new Date(s.aiFollowUpStartedAt) },
+      // one follow-up per chat, ever
+      idleNudgeSentAt: { $exists: false },
       aiPaused: { $ne: true },
-      lastReplyAt: { $lte: new Date(now - IDLE_MINUTES * 60_000), $gte: new Date(now - MAX_AGE_MINUTES * 60_000) },
-      // nothing that already has a checkout link / booking from this chat
+      lastInboundAt: { $exists: true },
+      lastReplyAt: { $lte: new Date(now - minutes * 60_000), $gte: new Date(now - (minutes + WINDOW_MINUTES) * 60_000) },
+      // nothing that already has a checkout link / booking / team callback from this chat
       "draft.code": { $exists: false },
       "hold.bookingId": { $exists: false },
+      "callback.requestedAt": { $exists: false },
       $expr: {
         $and: [
-          // our reply is the last word — the customer hasn't answered since
-          { $gt: ["$lastReplyAt", { $ifNull: ["$lastInboundAt", new Date(0)] }] },
-          // not nudged yet for this silence (a new customer message re-arms it)
-          { $lt: [{ $ifNull: ["$idleNudgeSentAt", new Date(0)] }, { $ifNull: ["$lastInboundAt", new Date(0)] }] }
+          // the bot's reply is the last word — the customer hasn't answered since
+          { $gt: ["$lastReplyAt", "$lastInboundAt"] },
+          // the bot hasn't already sent the booking link since their last message
+          { $lt: [{ $ifNull: ["$linkSharedAt", new Date(0)] }, "$lastInboundAt"] }
         ]
       }
     };
@@ -46,8 +60,6 @@ export const runIdleNudge = async (): Promise<void> => {
       // Claim atomically so two server instances never double-send
       const conv = await AiConversation.findOneAndUpdate(filter, { $set: { idleNudgeSentAt: new Date() } }, { new: true });
       if (!conv) break;
-      // A callback is already on its way — the team has it
-      if (conv.callback?.requestedAt && now - new Date(conv.callback.requestedAt).getTime() < 24 * 3600_000) continue;
 
       const message = idleNudgeMessage();
       const sent = await deliverReply(conv.contactId, conv.channel, message).catch(() => false);
@@ -56,13 +68,13 @@ export const runIdleNudge = async (): Promise<void> => {
           { _id: conv._id },
           { $push: { messages: { role: "assistant", content: message, at: new Date() } }, $set: { linkSharedAt: new Date() } }
         );
-        logger.info("[AI] idle follow-up sent", { contactId: conv.contactId });
+        logger.info("[AI] no-reply follow-up sent", { contactId: conv.contactId });
       } else {
-        logger.warn("[AI] idle follow-up not delivered", { contactId: conv.contactId });
+        logger.warn("[AI] no-reply follow-up not delivered", { contactId: conv.contactId });
       }
     }
   } catch (err: any) {
-    logger.error("[AI] idle follow-up job failed", { error: err?.message });
+    logger.error("[AI] no-reply follow-up job failed", { error: err?.message });
   } finally {
     running = false;
   }

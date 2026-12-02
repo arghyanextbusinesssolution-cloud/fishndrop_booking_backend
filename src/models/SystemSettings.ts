@@ -27,6 +27,12 @@ export interface ISystemSettings extends Document {
   extraHourPrice: number; // Default: $125/hr (beyond 5 hours)
   minDepositAmount: number; // Default: $300
 
+  // DM bot "no reply" follow-up (admin panel → Settings)
+  aiFollowUpEnabled: boolean; // Default: on
+  aiFollowUpMinutes: number; // Default: 3 — minutes of silence before the one follow-up
+  /** Only chats that STARTED after this get a follow-up (reset each time it's switched on) */
+  aiFollowUpStartedAt?: Date;
+
   // Data migration marker (see getSettings)
   pricingVersion: number;
 
@@ -72,6 +78,10 @@ const systemSettingsSchema = new Schema<ISystemSettings>(
     photographerExtraHourPrice: { type: Number, default: 150, min: 0 },
     extraHourPrice: { type: Number, default: 125, min: 0 },
     minDepositAmount: { type: Number, default: 300, min: 0 },
+
+    aiFollowUpEnabled: { type: Boolean, default: true },
+    aiFollowUpMinutes: { type: Number, default: 3, min: 1, max: 60 },
+    aiFollowUpStartedAt: { type: Date },
 
     pricingVersion: { type: Number, default: 0 },
 
@@ -172,6 +182,11 @@ systemSettingsSchema.statics.getSettings = async function (): Promise<ISystemSet
       });
     }
     settings.pricingVersion = CURRENT_PRICING_VERSION;
+    await settings.save();
+  }
+  // Follow-ups only ever go to chats that start from now on — never to existing conversations
+  if (!settings.aiFollowUpStartedAt) {
+    settings.aiFollowUpStartedAt = new Date();
     await settings.save();
   }
   // Never let a hand-edited value exceed the room

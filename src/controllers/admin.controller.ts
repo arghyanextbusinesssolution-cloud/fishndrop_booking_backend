@@ -1706,7 +1706,9 @@ export const updateSystemSettings = async (req: Request, res: Response, next: Ne
       djPrice: settings.djPrice,
       photographerBasePrice: settings.photographerBasePrice,
       photographerExtraHourPrice: settings.photographerExtraHourPrice,
-      extraHourPrice: settings.extraHourPrice
+      extraHourPrice: settings.extraHourPrice,
+      aiFollowUpEnabled: settings.aiFollowUpEnabled,
+      aiFollowUpMinutes: settings.aiFollowUpMinutes
     };
 
     const changes: Record<string, { previous: any; current: any }> = {};
@@ -1755,6 +1757,17 @@ export const updateSystemSettings = async (req: Request, res: Response, next: Ne
     if (req.body.extraHourPrice !== undefined) {
       const num = Number(req.body.extraHourPrice);
       updateField("extraHourPrice", num, (n) => !isNaN(n) && n >= 0);
+    }
+    // DM bot follow-up
+    if (typeof req.body.aiFollowUpEnabled === "boolean") {
+      const turningOn = req.body.aiFollowUpEnabled && !settings.aiFollowUpEnabled;
+      updateField("aiFollowUpEnabled", req.body.aiFollowUpEnabled);
+      // Switching it back on starts fresh: chats from before don't get a follow-up
+      if (turningOn) settings.aiFollowUpStartedAt = new Date();
+    }
+    if (req.body.aiFollowUpMinutes !== undefined) {
+      const num = Number(req.body.aiFollowUpMinutes);
+      updateField("aiFollowUpMinutes", num, (n) => Number.isInteger(n) && n >= 1 && n <= 60);
     }
 
     if (Object.keys(changes).length > 0) {
