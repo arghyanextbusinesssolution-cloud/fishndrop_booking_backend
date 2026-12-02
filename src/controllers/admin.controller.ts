@@ -146,6 +146,9 @@ export const getAllBookings = async (req: Request, res: Response, next: NextFunc
     const status = sanitizeString(req.query.status);
     const dateQuery = sanitizeString(req.query.date);
     const bookingType = sanitizeString(req.query.bookingType || req.query.type);
+    // received = newest request first (default) · event_desc = event date, future → past
+    // event_asc = event date, past → future · upcoming = today onward, soonest first
+    const sortKey = sanitizeString(req.query.sort) || "received";
 
     const baseFilter: any = {};
 
@@ -157,7 +160,18 @@ export const getAllBookings = async (req: Request, res: Response, next: NextFunc
       const { dayStart, dayEnd } = buildDayRange(dateQuery);
       const adjustedStart = new Date(dayStart.getTime() - 6 * 60 * 60 * 1000);
       baseFilter.bookingDate = { $gte: adjustedStart, $lte: dayEnd };
+    } else if (sortKey === "upcoming") {
+      const todayNy = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+      const { dayStart } = buildDayRange(todayNy);
+      baseFilter.bookingDate = { $gte: new Date(dayStart.getTime() - 6 * 60 * 60 * 1000) };
     }
+
+    const sortSpec: Record<string, 1 | -1> =
+      sortKey === "event_desc"
+        ? { bookingDate: -1, bookingTime: -1, createdAt: -1 }
+        : sortKey === "event_asc" || sortKey === "upcoming"
+          ? { bookingDate: 1, bookingTime: 1, createdAt: -1 }
+          : { createdAt: -1 };
 
     const filter: any = { ...baseFilter };
 
@@ -173,7 +187,7 @@ export const getAllBookings = async (req: Request, res: Response, next: NextFunc
       filter.status = status;
     }
 
-    let queryExec = Booking.find(filter).populate("user", "name email").populate("tables").sort({ createdAt: -1 });
+    let queryExec = Booking.find(filter).populate("user", "name email").populate("tables").sort(sortSpec);
     if (limit > 0) {
       const skip = (page - 1) * limit;
       queryExec = queryExec.skip(skip).limit(limit);

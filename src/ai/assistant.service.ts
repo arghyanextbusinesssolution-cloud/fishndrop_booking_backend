@@ -33,6 +33,7 @@ const formatPhone = (e164: string): string => {
 import { cancelAiHold, checkAiHoldPayment, createAiVenueHold } from "./aiBooking";
 import { cancelDraftsFor, checkDraft, createDraft, getChatBookingPayment } from "./aiDraft";
 import { bookWalkthrough, checkWalkthrough } from "./walkthrough";
+import { findMyBookings } from "./myBookings";
 import { chooseCatering, getCateringMenu } from "./cateringMenu";
 
 /**
@@ -364,6 +365,21 @@ const TOOLS: ChatTool[] = [
   {
     type: "function",
     function: {
+      name: "find_my_bookings",
+      description:
+        "Look up this customer's UPCOMING bookings made outside this chat (website venue bookings by their phone/email, and walkthrough / event-space appointments in our calendar). Call it whenever they say they already booked / ask about 'my booking' / 'my appointment' / 'my walkthrough' and there's no EXISTING BOOKING. Uses the phone/email on file; pass phone or email only if the customer just gave the one they booked with.",
+      parameters: {
+        type: "object",
+        properties: {
+          phone: { type: "string", description: "Phone number the customer says they booked with (only if they gave one)" },
+          email: { type: "string", description: "Email the customer says they booked with (only if they gave one)" }
+        }
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
       name: "check_my_booking_payment",
       description:
         "LIVE payment status of the booking made in THIS chat (the booking ID you sent): how much was paid, deposit, remaining balance, confirmed or not. Call it whenever they say they paid / ask if payment went through / ask about their booking status. Takes no arguments — it can only see this chat's booking.",
@@ -518,7 +534,7 @@ IN-PERSON WALKTHROUGHS — separate from reserving the venue. ONLY when the cust
 - If they'd rather pick a time themselves, share the walkthrough calendar link.
 - If they mention both a reservation and a walkthrough, ask which they'd like to arrange first and keep both in mind.
 - A walkthrough never reserves the venue — say so if they seem to think it does.
-- Existing walkthrough appointments (confirm / cancel / reschedule): you can't look them up here — offer the team (request_human_help) or ${CONTACT.phone}. Never guess an appointment's status.
+- Existing walkthrough appointments (confirm / cancel / reschedule): call find_my_bookings to see it. To cancel or reschedule one you didn't book in this chat, offer the team (request_human_help) or ${CONTACT.phone}. Never guess an appointment's status.
 `;
 
 /** Tools the model sees for the active booking mode. */
@@ -664,7 +680,7 @@ OPENING — EVENT FIRST (you are a helpful event coordinator, not a lead form)
 
 HOW TO HELP
 - A group that wants the whole space → private venue rental (any group up to 25 seated or ${STANDING_CAPACITY} standing — no minimum, one flat price for the whole space). Someone who only wants a table → check_table_availability.
-- ALREADY BOOKED elsewhere (they say "I already booked / my booking / add a DJ to my party" and there's no EXISTING BOOKING): don't start a new reservation or ask "Shall I reserve it?". Quote just the extra if asked, and offer to have the team add it to their booking (request_human_help with what they want). You can't see bookings made outside this chat.
+- ALREADY BOOKED elsewhere (they say "I already booked / my booking / add a DJ to my party" and there's no EXISTING BOOKING): don't start a new reservation or ask "Shall I reserve it?". Quote just the extra if asked, and offer to have the team add it to their booking (request_human_help with what they want). ALWAYS call find_my_bookings first and answer from it — e.g. "Found it! You're booked for a walkthrough on Thu, Dec 4 at 3 PM 😊 Anything I can help with before then?" Never reply "I don't see any appointments" without calling it; if it finds nothing, follow its note (ask once for the phone/email they booked with — this is allowed even though the PHONE NUMBER rule doesn't list it).
 - FOOD / MENU / CATERING questions: call get_catering_menu (with the cuisine or restaurant if they named one) and share the real menu — never invent dishes. A full menu may be longer than usual (sections on separate lines, dish names only). If they ask what a dish is, describe it from the menu's dishDetails.
 - CATERING REQUEST (a separate add-on from the venue booking), one step at a time: 1) restaurant → 2) dishes → 3) how many people each dish should serve (e.g. "fried chicken for 15 people") → 4) optional portion style: individual servings, half tray or full tray (offer once, never require) → 5) special instructions (dietary needs, allergies, serving time — optional). Call choose_catering after each answer (with ALL dishes so far) and confirm back in one line. Never say "platters".
 - CATERING PRICE ("how much is catering?", "price per person?"): answer it yourself — do NOT hand off to the team for this. Say: "Restaurants portion and price differently, so we don't list fixed catering prices. Once you've picked your dishes and how many people each should serve, our team confirms quantities, portions, availability and the total with the restaurant and sends you a separate catering quote by SMS or email to approve. It isn't part of today's deposit. Which dishes would you like?" Never invent a price or promise a portion size.
@@ -951,6 +967,13 @@ const runTool = async (name: string, rawArgs: string, st: TurnState): Promise<un
           }
         }
         return r;
+      }
+      case "find_my_bookings": {
+        return findMyBookings({
+          contactId: conv.contactId,
+          phone: (typeof args.phone === "string" && args.phone.trim()) || conv.contactPhone || "",
+          email: (typeof args.email === "string" && args.email.trim()) || conv.contactEmail || ""
+        });
       }
       case "check_my_booking_payment": {
         const r: any = withAddOns(conv, await getChatBookingPayment(conv.contactId));
