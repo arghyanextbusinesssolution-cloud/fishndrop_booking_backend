@@ -117,6 +117,8 @@ export interface IAiConversation extends Document {
   idleNudgeSentAt?: Date;
   /** Failed follow-up deliveries (retried up to 3 times) */
   idleNudgeAttempts?: number;
+  /** Customer + bot messages since the last follow-up went out (next follow-up needs the admin's gap, default 10) */
+  msgsSinceNudge?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -218,7 +220,8 @@ const aiConversationSchema = new Schema<IAiConversation>(
     lastInboundAt: Date,
     lastReplyAt: Date,
     idleNudgeSentAt: Date,
-    idleNudgeAttempts: Number
+    idleNudgeAttempts: Number,
+    msgsSinceNudge: Number
   },
   { timestamps: true }
 );

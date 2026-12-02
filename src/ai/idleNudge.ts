@@ -8,44 +8,113 @@ import { CONTACT, siteLinks } from "./knowledge";
  * "No reply" follow-up for DM chats. Controlled from Admin → Settings (on/off + minutes).
  *
  * Rules:
- * - Only chats that STARTED after the follow-up was switched on (old conversations never get one).
- * - At most ONE follow-up per chat, ever.
- * - Sent when the customer goes quiet for N minutes after the bot's reply.
+ * - After EACH bot reply, if the customer stays quiet for N minutes, send one follow-up.
+ * - Never a follow-up right after a follow-up: after one goes out, the chat needs at least N more messages
+ *   (customer + bot, admin setting, default 10) before the next follow-up.
+ * - Only chats that STARTED after the follow-up was switched on — plus a ONE-TIME catch-up of the 12 newest
+ *   chats the first time this runs after going live.
  * - Skipped when the bot already sent the booking link after their last message (e.g. they said "no thanks"),
  *   when a checkout/booking exists, when the bot is paused, or when a team callback is already requested.
+ * - A failed delivery is retried (max 3 tries per bot reply).
  */
 
 /** Only look at silences that just passed the limit — never sweep through older chats (e.g. after a restart). */
 const WINDOW_MINUTES = 10;
-/** A follow-up that fails to deliver is retried on the next runs, at most this many tries in total. */
+/** A follow-up that fails to deliver is retried on the next runs, at most this many tries per bot reply. */
 const MAX_ATTEMPTS = 3;
+/** One-time catch-up at go-live: how many of the newest chats to check. */
+const CATCH_UP_CHATS = 12;
+/** Instagram / Facebook only allow page messages within 24h of the customer's last message. */
+const MESSAGING_WINDOW_MS = 24 * 3600_000;
+
+const EPOCH = new Date(0);
 
 export const idleNudgeMessage = (): string => {
   const links = siteLinks();
   return `Just checking in! 😊 Whenever you're ready, you can book your event here: ${links.venue}\nQuestions? Call Tropica at ${CONTACT.phone} — we're happy to help!`;
 };
 
-let running = false;
-let repaired = false;
+/** Everything that makes a chat due for a follow-up, apart from timing. `gap` = messages needed between follow-ups. */
+const dueFilter = (gap: number) => ({
+  idleNudgeAttempts: { $not: { $gte: MAX_ATTEMPTS } },
+  aiPaused: { $ne: true },
+  lastInboundAt: { $exists: true },
+  lastReplyAt: { $exists: true },
+  // nothing that already has a checkout link / booking / team callback from this chat
+  "draft.code": { $exists: false },
+  "hold.bookingId": { $exists: false },
+  "callback.requestedAt": { $exists: false },
+  $expr: {
+    $and: [
+      // the bot's reply is the last word — the customer hasn't answered since
+      { $gt: ["$lastReplyAt", "$lastInboundAt"] },
+      // no follow-up yet for this bot reply (so never two in a row)
+      { $lt: [{ $ifNull: ["$idleNudgeSentAt", EPOCH] }, "$lastReplyAt"] },
+      // first follow-up in this chat, or enough messages since the last one
+      { $or: [{ $eq: [{ $type: "$idleNudgeSentAt" }, "missing"] }, { $gte: [{ $ifNull: ["$msgsSinceNudge", 0] }, gap] }] },
+      // the bot hasn't already sent the booking link since their last message
+      { $lt: [{ $ifNull: ["$linkSharedAt", EPOCH] }, "$lastInboundAt"] }
+    ]
+  }
+});
 
 /**
- * One-time repair (runs once per server start, safe to repeat): before delivery failures were retried, a
- * failed follow-up still counted as "sent", so that chat could never get one. A follow-up that really went
- * out is saved in the chat's messages — if it isn't there, the claim was a failed send: free it again.
+ * Claims one chat matching `query` atomically (so two servers never double-send) and sends the follow-up.
+ * Returns the chat id that was tried, or null when nothing matched.
  */
-const repairFailedClaims = async () => {
-  if (repaired) return;
-  repaired = true;
-  const r = await AiConversation.updateMany(
-    {
-      idleNudgeSentAt: { $exists: true },
-      idleNudgeAttempts: { $exists: false },
-      messages: { $not: { $elemMatch: { role: "assistant", content: { $regex: "^Just checking in" } } } }
-    },
-    { $unset: { idleNudgeSentAt: 1 }, $set: { idleNudgeAttempts: 1 } }
-  );
-  if (r.modifiedCount) logger.info(`[AI] freed ${r.modifiedCount} follow-up(s) that had failed to deliver`);
+const sendNext = async (query: Record<string, unknown>): Promise<{ id: unknown; sent: boolean } | null> => {
+  const conv = await AiConversation.findOneAndUpdate(query, { $set: { idleNudgeSentAt: new Date() } }, { new: true });
+  if (!conv) return null;
+
+  const message = idleNudgeMessage();
+  const sent = await deliverReply(conv.contactId, conv.channel, message).catch(() => false);
+  if (sent) {
+    // Note: lastReplyAt is NOT touched — a follow-up isn't a bot reply, so it can't trigger another follow-up
+    await AiConversation.updateOne(
+      { _id: conv._id },
+      { $push: { messages: { role: "assistant", content: message, at: new Date() } }, $set: { linkSharedAt: new Date(), msgsSinceNudge: 0 } }
+    );
+    logger.info("[AI] no-reply follow-up sent", { contactId: conv.contactId });
+  } else {
+    // Not delivered: release the claim so a later run retries (counted, so it can't loop forever)
+    await AiConversation.updateOne({ _id: conv._id }, { $unset: { idleNudgeSentAt: 1 }, $inc: { idleNudgeAttempts: 1 } });
+    logger.warn("[AI] no-reply follow-up not delivered — will retry", { contactId: conv.contactId, channel: conv.channel });
+  }
+  return { id: conv._id, sent };
 };
+
+/** ONE TIME, the first run after going live: follow up the 12 newest chats that are waiting on the customer. */
+const catchUpOnce = async (minutes: number, gap: number) => {
+  // Claim the one-time run atomically — only one server, and never again after a restart
+  const claimed = await (SystemSettings as any).findOneAndUpdate(
+    { aiFollowUpBackfillAt: { $exists: false } },
+    { $set: { aiFollowUpBackfillAt: new Date() } },
+    { new: true }
+  );
+  if (!claimed) return;
+
+  const now = Date.now();
+  const newest = await AiConversation.find({ lastInboundAt: { $exists: true } })
+    .sort({ lastInboundAt: -1 })
+    .limit(CATCH_UP_CHATS)
+    .select("_id")
+    .lean();
+
+  let sent = 0;
+  for (const c of newest) {
+    const r = await sendNext({
+      ...dueFilter(gap),
+      _id: c._id,
+      // quiet for at least N minutes, and still inside Instagram/Facebook's 24-hour reply window
+      lastReplyAt: { $lte: new Date(now - minutes * 60_000) },
+      lastInboundAt: { $gte: new Date(now - MESSAGING_WINDOW_MS) }
+    });
+    if (r?.sent) sent += 1;
+  }
+  logger.info(`[AI] one-time follow-up catch-up: sent ${sent} of ${newest.length} newest chats`);
+};
+
+let running = false;
 
 export const runIdleNudge = async (): Promise<void> => {
   if (running) return;
@@ -53,55 +122,25 @@ export const runIdleNudge = async (): Promise<void> => {
   try {
     const s: any = await (SystemSettings as any).getSettings();
     if (!s.aiFollowUpEnabled || !s.aiFollowUpStartedAt) return;
-    await repairFailedClaims();
     const minutes = Math.min(60, Math.max(1, Number(s.aiFollowUpMinutes) || 3));
+    const gap = Math.min(100, Math.max(1, Number(s.aiFollowUpGapMessages) || 10));
+
+    if (!s.aiFollowUpBackfillAt) await catchUpOnce(minutes, gap);
 
     const now = Date.now();
-    const filter = {
+    const base = {
+      ...dueFilter(gap),
       // new chats only
       createdAt: { $gte: new Date(s.aiFollowUpStartedAt) },
-      // one follow-up per chat, ever (a failed delivery frees it again, up to MAX_ATTEMPTS)
-      idleNudgeSentAt: { $exists: false },
-      idleNudgeAttempts: { $not: { $gte: MAX_ATTEMPTS } },
-      aiPaused: { $ne: true },
-      lastInboundAt: { $exists: true },
-      lastReplyAt: { $lte: new Date(now - minutes * 60_000), $gte: new Date(now - (minutes + WINDOW_MINUTES) * 60_000) },
-      // nothing that already has a checkout link / booking / team callback from this chat
-      "draft.code": { $exists: false },
-      "hold.bookingId": { $exists: false },
-      "callback.requestedAt": { $exists: false },
-      $expr: {
-        $and: [
-          // the bot's reply is the last word — the customer hasn't answered since
-          { $gt: ["$lastReplyAt", "$lastInboundAt"] },
-          // the bot hasn't already sent the booking link since their last message
-          { $lt: [{ $ifNull: ["$linkSharedAt", new Date(0)] }, "$lastInboundAt"] }
-        ]
-      }
+      lastReplyAt: { $lte: new Date(now - minutes * 60_000), $gte: new Date(now - (minutes + WINDOW_MINUTES) * 60_000) }
     };
 
     // Chats tried in this run — a failed one is retried on the NEXT run (1 min later), not instantly
-    const tried: any[] = [];
+    const tried: unknown[] = [];
     for (let i = 0; i < 50; i++) {
-      // Claim atomically so two server instances never double-send
-      const query: Record<string, unknown> = { ...filter, _id: { $nin: tried } };
-      const conv = await AiConversation.findOneAndUpdate(query, { $set: { idleNudgeSentAt: new Date() } }, { new: true });
-      if (!conv) break;
-      tried.push(conv._id);
-
-      const message = idleNudgeMessage();
-      const sent = await deliverReply(conv.contactId, conv.channel, message).catch(() => false);
-      if (sent) {
-        await AiConversation.updateOne(
-          { _id: conv._id },
-          { $push: { messages: { role: "assistant", content: message, at: new Date() } }, $set: { linkSharedAt: new Date() } }
-        );
-        logger.info("[AI] no-reply follow-up sent", { contactId: conv.contactId });
-      } else {
-        // Not delivered: release the claim so the next run retries (counted, so it can't loop forever)
-        await AiConversation.updateOne({ _id: conv._id }, { $unset: { idleNudgeSentAt: 1 }, $inc: { idleNudgeAttempts: 1 } });
-        logger.warn("[AI] no-reply follow-up not delivered — will retry", { contactId: conv.contactId, channel: conv.channel });
-      }
+      const r = await sendNext({ ...base, _id: { $nin: tried } });
+      if (!r) break;
+      tried.push(r.id);
     }
   } catch (err: any) {
     logger.error("[AI] no-reply follow-up job failed", { error: err?.message });

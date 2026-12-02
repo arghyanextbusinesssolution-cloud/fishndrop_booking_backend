@@ -29,9 +29,12 @@ export interface ISystemSettings extends Document {
 
   // DM bot "no reply" follow-up (admin panel → Settings)
   aiFollowUpEnabled: boolean; // Default: on
-  aiFollowUpMinutes: number; // Default: 3 — minutes of silence before the one follow-up
+  aiFollowUpMinutes: number; // Default: 3 — minutes of silence before the follow-up
+  aiFollowUpGapMessages: number; // Default: 10 — messages (customer + bot) needed after a follow-up before the next one
   /** Only chats that STARTED after this get a follow-up (reset each time it's switched on) */
   aiFollowUpStartedAt?: Date;
+  /** When the one-time go-live catch-up (12 newest chats) ran — set once, never runs again */
+  aiFollowUpBackfillAt?: Date;
 
   // Data migration marker (see getSettings)
   pricingVersion: number;
@@ -81,7 +84,9 @@ const systemSettingsSchema = new Schema<ISystemSettings>(
 
     aiFollowUpEnabled: { type: Boolean, default: true },
     aiFollowUpMinutes: { type: Number, default: 3, min: 1, max: 60 },
+    aiFollowUpGapMessages: { type: Number, default: 10, min: 1, max: 100 },
     aiFollowUpStartedAt: { type: Date },
+    aiFollowUpBackfillAt: { type: Date },
 
     pricingVersion: { type: Number, default: 0 },
 

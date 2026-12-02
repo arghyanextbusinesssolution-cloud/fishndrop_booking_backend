@@ -1708,7 +1708,8 @@ export const updateSystemSettings = async (req: Request, res: Response, next: Ne
       photographerExtraHourPrice: settings.photographerExtraHourPrice,
       extraHourPrice: settings.extraHourPrice,
       aiFollowUpEnabled: settings.aiFollowUpEnabled,
-      aiFollowUpMinutes: settings.aiFollowUpMinutes
+      aiFollowUpMinutes: settings.aiFollowUpMinutes,
+      aiFollowUpGapMessages: settings.aiFollowUpGapMessages
     };
 
     const changes: Record<string, { previous: any; current: any }> = {};
@@ -1768,6 +1769,10 @@ export const updateSystemSettings = async (req: Request, res: Response, next: Ne
     if (req.body.aiFollowUpMinutes !== undefined) {
       const num = Number(req.body.aiFollowUpMinutes);
       updateField("aiFollowUpMinutes", num, (n) => Number.isInteger(n) && n >= 1 && n <= 60);
+    }
+    if (req.body.aiFollowUpGapMessages !== undefined) {
+      const num = Number(req.body.aiFollowUpGapMessages);
+      updateField("aiFollowUpGapMessages", num, (n) => Number.isInteger(n) && n >= 1 && n <= 100);
     }
 
     if (Object.keys(changes).length > 0) {

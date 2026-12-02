@@ -1194,6 +1194,7 @@ const handle = async (m: InboundMessage): Promise<AssistantResult> => {
   }
 
   conv.messages.push({ role: "user", content: text, at: new Date(), messageId: m.messageId });
+  conv.msgsSinceNudge = (conv.msgsSinceNudge || 0) + 1;
 
   // An AI handoff (waiting for the team) times out so the customer is never stuck with a silent bot
   const pauseHours = Number(process.env.AI_PAUSE_HOURS) || 12;
@@ -1323,6 +1324,9 @@ const handle = async (m: InboundMessage): Promise<AssistantResult> => {
   if (reply) {
     conv.messages.push({ role: "assistant", content: reply, at: new Date() });
     conv.lastReplyAt = new Date();
+    // A new bot reply re-arms the no-reply follow-up, with fresh delivery retries
+    conv.idleNudgeAttempts = 0;
+    conv.msgsSinceNudge = (conv.msgsSinceNudge || 0) + 1;
   }
   trimAndSave(conv);
   await conv.save();
