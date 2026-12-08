@@ -14,6 +14,7 @@ import { reconcileCalendar } from "../services/calendarSync.service";
 import { isGoogleCalendarEnabled } from "../services/googleCalendar.service";
 import { scheduleAvailabilitySync } from "../integrations/ghl/triggers/availability/availabilityUpdated.trigger";
 import { runIdleNudge } from "../ai/idleNudge";
+import { scheduleMissedChatCatchUp } from "../ai/catchUp";
 
 export const startReminderCron = () => {
     logger.info("Initializing 72-hour email reminder & 15-min unpaid booking cleanup cron jobs...");
@@ -30,6 +31,14 @@ export const startReminderCron = () => {
 
     // DM bot: one follow-up (booking link + walkthrough + team number) when a customer goes quiet 5 min
     cron.schedule("* * * * *", () => void runIdleNudge());
+
+    // DM bot: once after a deploy, answer the newest Instagram/Facebook chats still waiting for a reply (ai/catchUp.ts)
+    scheduleMissedChatCatchUp();
+
+    // Vendor marketplace: expire unanswered requests, complete past bookings
+    cron.schedule("*/15 * * * *", () => {
+      void import("../services/vendors/booking.service").then((m) => m.runVendorHousekeeping()).catch((err) => logger.error("[VENDORS] housekeeping failed", { error: err.message }));
+    });
 
     // Auto-cleanup unpaid pending draft bookings every 2 minutes
     cron.schedule("*/2 * * * *", async () => {

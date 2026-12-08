@@ -45,3 +45,16 @@ export const venueOwnerOnly = (req: Request, res: Response, next: NextFunction):
   }
   next();
 };
+
+/** Vendor portal: event-vendor logins (DJs, chefs, photographers…), linked to their profile. */
+export const vendorOnly = (req: Request, res: Response, next: NextFunction): void => {
+  if (!req.user || req.user.role !== "vendor") {
+    res.status(403).json({ success: false, message: "Forbidden: vendor access required." });
+    return;
+  }
+  if (!req.user.vendor) {
+    res.status(403).json({ success: false, message: "Your login isn't linked to a vendor profile. Please contact Tropica." });
+    return;
+  }
+  next();
+};

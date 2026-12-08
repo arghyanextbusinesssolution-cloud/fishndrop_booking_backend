@@ -23,12 +23,12 @@ const getTransporter = () => {
   return transporter;
 };
 
-const escape = (s: unknown) =>
+export const escape = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-const money = (n: number) => `$${(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const money = (n: number) => `$${(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const layout = (venue: { name: string; theme?: { primary?: string } }, title: string, body: string, cta?: { label: string; url: string }) => {
+export const layout = (venue: { name: string; theme?: { primary?: string } }, title: string, body: string, cta?: { label: string; url: string }) => {
   const accent = venue.theme?.primary || "#C8A96A";
   return `<!DOCTYPE html><html><body style="margin:0;background:#f4f4f2;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1c1b">
   <table align="center" width="100%" style="max-width:600px;margin:32px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #e6e4df">
@@ -52,7 +52,7 @@ const detailsTable = (b: IMarketplaceBooking) => `
     ${b.occasion ? `<tr><td style="padding:4px 0;color:#777">Occasion</td><td style="text-align:right">${escape(b.occasion)}</td></tr>` : ""}
   </table>`;
 
-const send = async (to: string | undefined, subject: string, html: string) => {
+export const send = async (to: string | undefined, subject: string, html: string) => {
   if (!to) return;
   const t = getTransporter();
   if (!t) {
@@ -66,7 +66,7 @@ const send = async (to: string | undefined, subject: string, html: string) => {
   }
 };
 
-const staffInbox = () => process.env.MARKETPLACE_ADMIN_EMAIL || process.env.ADMIN_EMAIL;
+export const staffInbox = () => process.env.MARKETPLACE_ADMIN_EMAIL || process.env.ADMIN_EMAIL;
 
 /** New request → venue owner (must respond), customer (receipt), Sarah (FYI). */
 export const notifyRequestCreated = (booking: IMarketplaceBooking, venue: IPartnerVenue) => {

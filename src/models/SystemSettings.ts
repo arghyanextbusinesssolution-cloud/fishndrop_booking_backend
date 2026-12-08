@@ -35,6 +35,9 @@ export interface ISystemSettings extends Document {
   aiFollowUpStartedAt?: Date;
   /** When the one-time go-live catch-up (12 newest chats) ran — set once, never runs again */
   aiFollowUpBackfillAt?: Date;
+  /** Missed-chat catch-up after a deploy (ai/catchUp.ts): the run id that already ran, and when */
+  aiCatchUpRun?: string;
+  aiCatchUpAt?: Date;
 
   // Data migration marker (see getSettings)
   pricingVersion: number;
@@ -87,6 +90,8 @@ const systemSettingsSchema = new Schema<ISystemSettings>(
     aiFollowUpGapMessages: { type: Number, default: 10, min: 1, max: 100 },
     aiFollowUpStartedAt: { type: Date },
     aiFollowUpBackfillAt: { type: Date },
+    aiCatchUpRun: { type: String },
+    aiCatchUpAt: { type: Date },
 
     pricingVersion: { type: Number, default: 0 },
 

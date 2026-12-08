@@ -40,6 +40,7 @@ const authMiddleware = async (req: Request, res: Response, next: NextFunction): 
       chargesEnabled: user.chargesEnabled,
       payoutsEnabled: user.payoutsEnabled,
       partnerVenue: user.partnerVenue,
+      vendor: user.vendor,
       createdAt: (user as any).createdAt
     };
     next();

@@ -897,6 +897,15 @@ export const handleStripeWebhook = async (req: Request, res: Response): Promise<
           logger.error(`Webhook: Failed to record marketplace payment ${intent.id}: ${mktErr.message}`);
         }
       }
+      if (intent.metadata?.type === "vendor_booking") {
+        try {
+          const { fulfillVendorPayment } = await import("../services/vendors/booking.service");
+          await fulfillVendorPayment(intent);
+          logger.info(`Webhook: Vendor payment ${intent.id} recorded for booking ${intent.metadata.bookingId}`);
+        } catch (vndErr: any) {
+          logger.error(`Webhook: Failed to record vendor payment ${intent.id}: ${vndErr.message}`);
+        }
+      }
       if (intent.metadata?.type === "event_ticket" && intent.metadata?.orderId) {
         try {
           const { fulfillTicketOrder } = await import("./ticketPurchase.controller");

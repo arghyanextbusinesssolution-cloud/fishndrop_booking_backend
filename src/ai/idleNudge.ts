@@ -2,7 +2,7 @@ import logger from "../config/logger";
 import AiConversation from "../models/AiConversation";
 import SystemSettings from "../models/SystemSettings";
 import { deliverReply } from "./ghlMessaging";
-import { CONTACT, siteLinks } from "./knowledge";
+import { CONTACT, isSomberOccasion, siteLinks } from "./knowledge";
 
 /**
  * "No reply" follow-up for DM chats. Controlled from Admin → Settings (on/off + minutes).
@@ -29,8 +29,13 @@ const MESSAGING_WINDOW_MS = 24 * 3600_000;
 
 const EPOCH = new Date(0);
 
-export const idleNudgeMessage = (): string => {
+export const idleNudgeMessage = (somber = false): string => {
   const links = siteLinks();
+  if (somber) {
+    // Repass / funeral / memorial chats: gentle wording, no emoji
+    return `Just following up. Whenever you're ready, you can see open dates and reserve the space for the repass here: ${links.venue}
+If it's easier, call us at ${CONTACT.phone} and our team will take care of the details for you.`;
+  }
   return `Just checking in! 😊 Whenever you're ready, you can book your event here: ${links.venue}\nQuestions? Call Tropica at ${CONTACT.phone} — we're happy to help!`;
 };
 
@@ -66,7 +71,9 @@ const sendNext = async (query: Record<string, unknown>): Promise<{ id: unknown; 
   const conv = await AiConversation.findOneAndUpdate(query, { $set: { idleNudgeSentAt: new Date() } }, { new: true });
   if (!conv) return null;
 
-  const message = idleNudgeMessage();
+  const somber =
+    isSomberOccasion(conv.inquiry?.occasion) || (conv.messages || []).some((m) => m.role === "user" && isSomberOccasion(m.content));
+  const message = idleNudgeMessage(somber);
   const sent = await deliverReply(conv.contactId, conv.channel, message).catch(() => false);
   if (sent) {
     // Note: lastReplyAt is NOT touched — a follow-up isn't a bot reply, so it can't trigger another follow-up

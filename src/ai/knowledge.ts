@@ -72,6 +72,15 @@ export const getPricing = async (): Promise<Pricing> => {
   };
 };
 
+/**
+ * A repass (also spelled "repast" — the meal after a funeral), funeral, memorial, celebration of life, homegoing,
+ * wake or a recent loss. These chats get a gentle, condolence tone: no "Great!", no party emojis.
+ */
+const SOMBER_RE =
+  /\b(re-?pass(?:es)?|re-?pasts?|funerals?|memorials?|celebration of life|home-?going|bereavement|condolences?|passed away|in loving memory|(?:a|the|for (?:a|the|my|his|her|our))\s+wake)\b|\b(?:lost|losing|loss of) (?:my|our|his|her) (?:mom|mother|dad|father|grand\w*|son|daughter|brother|sister|husband|wife|aunt|uncle|cousin|friend|loved one)/i;
+
+export const isSomberOccasion = (text?: string | null): boolean => Boolean(text && SOMBER_RE.test(text));
+
 export const siteLinks = () => {
   // Links go to real customers' phones, so never a localhost URL: AI_PUBLIC_SITE_URL wins over the dev base
   const base = normalizeBaseUrl(process.env.AI_PUBLIC_SITE_URL) || getFrontendBaseUrl();
@@ -94,7 +103,7 @@ TROPICA VENUE — APPROVED FACTS (only state what is here or what a tool returns
 
 Business
 - Tropica Venue, ${CONTACT.address}. Phone ${CONTACT.phone} · Email ${CONTACT.email}. All dates/times are New York time (America/New_York).
-- Suitable for birthday parties, baby showers, bridal showers, graduations, corporate events, networking events and private celebrations.
+- Suitable for birthday parties, baby showers, bridal showers, graduations, corporate events, networking events and private celebrations — and also repasses, memorial gatherings and celebrations of life.
 
 Amenities
 - Bathroom: ONE unisex bathroom. Line: "We have one unisex bathroom."

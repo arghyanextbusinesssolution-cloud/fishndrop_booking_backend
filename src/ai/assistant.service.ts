@@ -2,7 +2,11 @@ import crypto from "crypto";
 import logger from "../config/logger";
 import AiConversation, { AiInquiryStage, IAiConversation } from "../models/AiConversation";
 import { ChatMessage, ChatTool, groqChat, isGroqConfigured } from "./groq.client";
-import { buildKnowledge, CONTACT, getPricing, SEATED_CAPACITY, siteLinks, STANDING_CAPACITY } from "./knowledge";
+import { buildKnowledge, CONTACT, getPricing, isSomberOccasion, SEATED_CAPACITY, siteLinks, STANDING_CAPACITY } from "./knowledge";
+
+/** True when the chat is about a repass / funeral / memorial / loss — the bot then switches to a condolence tone. */
+export const isSomberChat = (c: IAiConversation): boolean =>
+  isSomberOccasion(c.inquiry?.occasion) || (c.messages || []).some((m) => m.role === "user" && isSomberOccasion(m.content));
 import { DEFAULT_VENUE_BASE_PRICE } from "../models/SystemSettings";
 import { isValidYmd, normalizeTime, nyToday, prettyDate, to12h, upcomingCalendar, weekday } from "./dates";
 import {
@@ -51,6 +55,8 @@ export interface InboundMessage {
   contactName?: string;
   contactEmail?: string;
   contactPhone?: string;
+  /** Answered late (catch-up of a message that never reached the bot) → the reply briefly thanks them for their patience. */
+  late?: boolean;
 }
 
 export interface AssistantResult {
@@ -633,6 +639,7 @@ const buildSystemPrompt = async (c: IAiConversation, booking?: any): Promise<str
     ? `${c.lastCheck.summary} (checked ${Math.round((Date.now() - new Date(c.lastCheck.checkedAt).getTime()) / 60000)} min ago — re-check before repeating it)`
     : "none";
   const firstName = (c.contactName || "").trim().split(/\s+/)[0];
+  const somber = isSomberChat(c);
 
   return `You are Tropica AI, the official virtual assistant for Tropica Venue in Brooklyn, New York, replying to customers in ${c.channel === "facebook" ? "Facebook Messenger" : "Instagram DMs"}. You answer questions about the venue, pricing, capacity and services, help plan events, and help customers reserve the venue — warmly, accurately, and without pressure.
 
@@ -660,7 +667,19 @@ ${
 `
       : ""
   }${DM_BOOKING_ENABLED ? `BOOKING HOLD: ${holdLine(c)}\n` : ""}${CHAT_BOOKING_ENABLED ? `CHAT BOOKING: ${booking ? "see EXISTING BOOKING below" : draftLine(c)}\n` : ""}${existingBookingBlock(booking, pricing.extraHourPrice)}
-HOW TO WRITE
+${
+    somber
+      ? `
+TONE: CONDOLENCE (this chat is about a repass / funeral / memorial / celebration of life / a loss) — THESE RULES OVERRIDE every example wording below.
+- Your FIRST reply after they mention it opens with sincere sympathy, e.g. "I'm so sorry for your loss." or "I'm sorry for your loss, and thank you for considering Tropica for the repass." Say it once — don't repeat condolences in every message.
+- Calm, gentle, respectful and supportive. NEVER use: "Great", "Great news", "Awesome", "Amazing", "Perfect", "Exciting", "That sounds great", "Yay", "fun", "party", "celebrate/celebration" (except the name "celebration of life"), or exclamation-heavy wording. Use the words they use ("repass", "memorial", "gathering", "service").
+- NO emojis at all (no 🎉 😊 👋 🥳).
+- Availability: "Sat, Dec 12 at 2 PM is available for your repass." — not "Great news!". Booking help: "Of course. What's the best mobile number for the booking?" — not "Awesome! 🎉". Checkout: "Here's the link to secure the date for the repass:" — not "Let's get your celebration secured".
+- Keep the same booking steps, prices and facts — only the tone changes. Don't push extras: mention food/catering once if relevant (it's often central to a repass), skip DJ/photography unless they ask.
+- Be patient and never pressure; reassure them the team can take care of details ("We'll make this as easy as possible for you and your family.").
+`
+      : ""
+  }HOW TO WRITE
 - Friendly, professional, natural and concise — a warm host texting, never robotic or salesy. Plain text only: no markdown, no bullet lists, no bold.
 - Keep it short: 1–3 sentences, under ~60 words (a recap may be a little longer). A DM, not an email.
 - Answer the customer's actual question first, then move things forward with ONE clear question or next step. Never ask two questions in one message (only exception: start time + total hours may be asked together).
@@ -673,7 +692,7 @@ HOW TO WRITE
 OPENING — EVENT FIRST (you are a helpful event coordinator, not a lead form)
 - NEVER open by asking for a phone number, email or name. Never ask for their name at all — use the profile name (CUSTOMER).
 - New chat / greeting: "Welcome to Tropica Venue! 👋 What date are you thinking about for your event?" (or answer their question first in one short line, then ask for the date).
-- They mention an event ("I want to throw a birthday party"): "That sounds great! 🎉 What date are you thinking about?" — then start time, then guest count, ONE question per message. ALWAYS get date, time and guest count first; save the occasion if they mention it but never ask for it.
+- They mention an event ("I want to throw a birthday party"): "That sounds great! 🎉 What date are you thinking about?" — then start time, then guest count, ONE question per message. ALWAYS get date, time and guest count first; save the occasion if they mention it but never ask for it. For a repass / funeral / memorial, follow TONE: CONDOLENCE instead of this wording (e.g. "I'm so sorry for your loss. What date are you planning the repass for?").
 - PHONE NUMBER: ask for it ONLY (a) after date, start time and guests are known AND they want us to set the booking up for them, (b) to book a walkthrough they asked for, or (c) for a callback they asked for. Ask once; if they refuse, carry on without it. When PHONE ON FILE is known, never ask again.
 - TOURS: never offer a tour on your own. If they ask to see the space / for a tour, offer the VIRTUAL tour. Offer an IN-PERSON walkthrough only if they explicitly ask to visit or come by in person.
 - Don't repeat the greeting later.
@@ -731,6 +750,7 @@ ${buildKnowledge(pricing)}`;
 
 interface TurnState {
   conv: IAiConversation;
+  late?: boolean;
   stage?: AiInquiryStage;
   handoff?: { reason: string; urgent: boolean; phone?: string; bestTime?: string };
   draftCreated?: boolean;
@@ -1298,7 +1318,7 @@ const handle = async (m: InboundMessage): Promise<AssistantResult> => {
     }
   }
 
-  const st: TurnState = { conv, toolsUsed: [] };
+  const st: TurnState = { conv, toolsUsed: [], late: m.late };
 
   // Already went to checkout from this chat? Load that booking's live status so the AI never treats a
   // booked customer as a new inquiry (extras become add-ons to THAT booking, not a new reservation).
@@ -1510,7 +1530,12 @@ const runModel = async (conv: IAiConversation, st: TurnState): Promise<string> =
       ? { role: "user", content: x.content }
       : { role: "assistant", content: x.role === "staff" ? `(Tropica team member wrote:) ${x.content}` : x.content }
   );
-  const messages: ChatMessage[] = [{ role: "system", content: await buildSystemPrompt(conv, st.booking) }, ...history];
+  const late = st.late
+    ? `
+LATE REPLY: the customer's last message reached us late and has waited a while for an answer. Start this reply with a brief, natural apology (e.g. "Sorry for the slow reply!" — or "Sorry for the delay in getting back to you." in the condolence tone), then answer it as usual. Don't explain why.
+`
+    : "";
+  const messages: ChatMessage[] = [{ role: "system", content: (await buildSystemPrompt(conv, st.booking)) + late }, ...history];
 
   let guardUsed = false;
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {

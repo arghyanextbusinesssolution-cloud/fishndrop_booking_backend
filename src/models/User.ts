@@ -6,7 +6,7 @@ export interface IUser extends Document {
   email?: string;
   phone?: string;
   password?: string;
-  role: "user" | "admin" | "owner" | "staff" | "promoter" | "seo" | "venue_owner";
+  role: "user" | "admin" | "owner" | "staff" | "promoter" | "seo" | "venue_owner" | "vendor";
   otpCode?: string;
   otpExpires?: Date;
   isPhoneVerified?: boolean;
@@ -25,6 +25,8 @@ export interface IUser extends Document {
   platformFeeOverride?: number;
   // Venue owner (role "venue_owner") — the marketplace listing this account manages
   partnerVenue?: Types.ObjectId;
+  // Event vendor (role "vendor") — their marketplace profile
+  vendor?: Types.ObjectId;
   lastLoginAt?: Date;
   comparePassword(candidate: string): Promise<boolean>;
 }
@@ -37,7 +39,7 @@ const userSchema = new Schema<IUser, IUserModel>(
     email: { type: String, lowercase: true, trim: true, unique: true, sparse: true },
     password: { type: String, required: false, select: false },
     phone: { type: String, required: false, trim: true, unique: true, sparse: true },
-    role: { type: String, enum: ["user", "admin", "owner", "staff", "promoter", "seo", "venue_owner"], default: "user" },
+    role: { type: String, enum: ["user", "admin", "owner", "staff", "promoter", "seo", "venue_owner", "vendor"], default: "user" },
     otpCode: { type: String, select: false },
     otpExpires: { type: Date, select: false },
     isPhoneVerified: { type: Boolean, default: false },
@@ -59,6 +61,7 @@ const userSchema = new Schema<IUser, IUserModel>(
     payoutsEnabled: { type: Boolean, default: false },
     platformFeeOverride: { type: Number, min: 0, max: 100 },
     partnerVenue: { type: Schema.Types.ObjectId, ref: "PartnerVenue" },
+    vendor: { type: Schema.Types.ObjectId, ref: "Vendor" },
     lastLoginAt: { type: Date }
   },
   { timestamps: true }

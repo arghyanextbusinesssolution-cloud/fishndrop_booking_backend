@@ -31,6 +31,8 @@ import aiRoutes from "./routes/ai.routes";
 import inquiryRoutes from "./routes/inquiry.routes";
 import marketplaceRoutes from "./routes/marketplace.routes";
 import marketplaceAdminRoutes from "./routes/marketplaceAdmin.routes";
+import vendorRoutes from "./routes/vendors.routes";
+import vendorAdminRoutes from "./routes/vendorsAdmin.routes";
 import Booking from "./models/Booking";
 import SlotLock from "./models/SlotLock";
 import { sendRemainingBalanceReminderViaEmailJS, sendRemainingBalanceCancellationViaEmailJS } from "./utils/email.utils";
@@ -146,6 +148,7 @@ app.use("/api/inquiries", inquiryRoutes); // homepage assistant bubble → GHL l
 app.use("/bookings", bookingRoutes);
 app.use("/api/admin/financials", financialsRoutes);
 app.use("/api/admin/marketplace", marketplaceAdminRoutes);
+app.use("/api/admin/vendors", vendorAdminRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/blog", blogRoutes);
 app.use("/api/gallery", galleryRoutes);
@@ -155,6 +158,7 @@ app.use("/api/check-in", checkinRoutes);
 app.use("/api/invitations", guestPassRoutes);
 app.use("/api/places", placesRoutes);
 app.use("/api/marketplace", marketplaceRoutes);
+app.use("/api/vendors", vendorRoutes);
 app.use("/api/webhooks", webhookRoutes);
 
 app.use((req, res) => {
