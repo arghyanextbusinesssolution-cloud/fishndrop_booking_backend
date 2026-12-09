@@ -8,17 +8,24 @@ import { hasGhlApi, sendReplyToWebhook, sendSocialReply } from "./ghlMessaging";
  * Catch-up after a deploy: answers Instagram / Facebook DMs that never reached the bot (e.g. GHL's webhook was
  * blocked) and are still waiting for a reply.
  *
- * - Reads the newest CHATS_TO_CHECK conversations straight from GHL (our database doesn't have the missed messages).
- * - Only chats where the CUSTOMER wrote last (nobody answered yet), on Instagram or Facebook, inside Meta's 24-hour
- *   reply window. A chat a team member already answered is left alone; a chat a team member took over stays silent.
+ * - Reads the newest DM_CHATS_TO_CHECK Instagram/Facebook chats in full, straight from GHL (our database doesn't
+ *   have the missed messages).
+ * - Answers the customer messages the bot never received — also when our "Just checking in" follow-up went out
+ *   after them — inside Meta's 24-hour reply window. A chat a team member already answered after those messages is
+ *   left alone; a chat a team member took over stays silent.
  * - Loads the chat's GHL history into the bot first, so it replies with the full context.
  * - Runs ONCE per CATCH_UP_RUN, only on the live server (NODE_ENV=production). To run it again after a later
  *   push, change CATCH_UP_RUN. Turn it off with AI_CATCH_UP_ON_DEPLOY=false.
  */
 
 /** Change this value in a later push to run the catch-up again on that deploy. */
-const CATCH_UP_RUN = "2026-12-09";
-const CHATS_TO_CHECK = 20;
+const CATCH_UP_RUN = "2026-12-09b";
+/** How many of the newest Instagram/Facebook chats to read. */
+const DM_CHATS_TO_CHECK = 7;
+/** GHL's newest conversations also hold calls / SMS / email — read this many to find the DM chats among them. */
+const CONVERSATIONS_TO_SCAN = 60;
+/** Messages newer than this may still be on their way through the webhook — leave them to it. */
+const MIN_AGE_MS = 2 * 60_000;
 const HISTORY_MESSAGES = 40;
 /** Meta only allows page replies within 24h of the customer's last message — keep a safety margin. */
 const REPLY_WINDOW_MS = 23 * 3600_000;
@@ -51,7 +58,7 @@ interface GhlMessage {
 const recentConversations = async (): Promise<any[]> => {
   const url = new URL(`${API}/conversations/search`);
   if (process.env.GHL_LOCATION_ID?.trim()) url.searchParams.set("locationId", process.env.GHL_LOCATION_ID.trim());
-  url.searchParams.set("limit", String(CHATS_TO_CHECK));
+  url.searchParams.set("limit", String(CONVERSATIONS_TO_SCAN));
   url.searchParams.set("sort", "desc");
   url.searchParams.set("sortBy", "last_message_date");
   const res = await fetch(url, { headers: headers() });
@@ -79,10 +86,11 @@ const syncHistory = async (contactId: string, channel: string, contactName: stri
   const conv = await AiConversation.findOne({ contactId }).select("messages").lean();
   const stored = conv?.messages || [];
   const lastStoredAt = stored.reduce((t, m: any) => Math.max(t, m.at ? new Date(m.at).getTime() : 0), 0);
+  const storedText = new Set(stored.map((m: any) => String(m.content).trim()));
   const botSaid = new Set(stored.filter((m: any) => m.role === "assistant").map((m: any) => String(m.content).trim()));
 
   const missing = history
-    .filter((m) => (m.body || "").trim() && new Date(m.dateAdded).getTime() > lastStoredAt)
+    .filter((m) => (m.body || "").trim() && new Date(m.dateAdded).getTime() > lastStoredAt && !storedText.has(String(m.body).trim()))
     .map((m) => ({
       role: m.direction === "inbound" ? "user" : botSaid.has(String(m.body).trim()) ? "assistant" : "staff",
       content: String(m.body).trim().slice(0, 2000),
@@ -137,36 +145,64 @@ export const runMissedChatCatchUp = async () => {
 
   const summary: string[] = [];
   try {
-    const convs = await recentConversations();
+    const convs = (await recentConversations()).filter((c) => channelOf(c.lastMessageType) && c.contactId).slice(0, DM_CHATS_TO_CHECK);
     const now = Date.now();
 
     for (const c of convs) {
       const name = String(c.fullName || c.contactName || c.contactId || "").trim();
-      const channel = channelOf(c.lastMessageType);
-      if (!channel || !c.contactId) continue; // calls, emails, SMS — not the DM bot's job
-      if (c.lastMessageDirection !== "inbound") continue; // someone already answered
-      if (now - Number(c.lastMessageDate || 0) > REPLY_WINDOW_MS) {
-        summary.push(`${name}: skipped (older than 23h — Instagram/Facebook won't deliver)`);
-        continue;
-      }
-
+      const channel = channelOf(c.lastMessageType)!;
       try {
         const history = await conversationMessages(c.id);
-        // The customer's unanswered messages = everything after our last reply
-        let i = history.length;
-        while (i > 0 && history[i - 1].direction === "inbound") i--;
-        const waiting = history.slice(i);
-        const text = waiting.map((m) => (m.body || "").trim()).filter(Boolean).join("\n");
-        if (!waiting.length || !text) {
-          summary.push(`${name}: skipped (photo/sticker only — needs a person)`);
+        const conv: any = await AiConversation.findOne({ contactId: c.contactId }).select("messages").lean();
+        const stored: any[] = conv?.messages || [];
+        const storedUser = new Set(stored.filter((m) => m.role === "user").map((m) => String(m.content).trim()));
+        const storedOurs = new Set(stored.filter((m) => m.role !== "user").map((m) => String(m.content).trim()));
+        const lastStoredUserAt = stored.filter((m) => m.role === "user").reduce((t, m) => Math.max(t, new Date(m.at).getTime()), 0);
+
+        // The customer messages the bot never got: newer than the last one it stored and not stored already.
+        // No chat record at all → only the customer's last unanswered messages.
+        let waiting: GhlMessage[];
+        if (stored.length) {
+          waiting = history.filter(
+            (m) => m.direction === "inbound" && new Date(m.dateAdded).getTime() > lastStoredUserAt && !storedUser.has(String(m.body || "").trim())
+          );
+        } else {
+          let i = history.length;
+          while (i > 0 && history[i - 1].direction === "inbound") i--;
+          waiting = history.slice(i);
+        }
+        // Only real text — a lone "." or emoji isn't something to answer
+        waiting = waiting.filter((m) => /[\p{L}\p{N}]/u.test(m.body || ""));
+        if (!waiting.length) {
+          summary.push(`${name}: nothing missed`);
+          continue;
+        }
+        const first = new Date(waiting[0].dateAdded).getTime();
+        const last = new Date(waiting[waiting.length - 1].dateAdded).getTime();
+        if (now - last < MIN_AGE_MS) {
+          summary.push(`${name}: skipped (just arrived — the webhook is handling it)`);
+          continue;
+        }
+        if (now - last > REPLY_WINDOW_MS) {
+          summary.push(`${name}: skipped (older than 23h — Instagram/Facebook won't deliver)`);
+          continue;
+        }
+        // A person already answered after those messages (a reply the bot didn't write) → leave it to them
+        const answeredByTeam = history.some(
+          (m) => m.direction === "outbound" && new Date(m.dateAdded).getTime() > first && !storedOurs.has(String(m.body || "").trim())
+        );
+        if (answeredByTeam) {
+          summary.push(`${name}: skipped (a team member already replied)`);
           continue;
         }
 
-        const added = await syncHistory(c.contactId, channel, name, history.slice(0, i));
+        const before = history.filter((m) => new Date(m.dateAdded).getTime() < first);
+        const added = await syncHistory(c.contactId, channel, name, before);
+        const text = waiting.map((m) => String(m.body).trim()).join(" / ");
         const msg = { contactId: c.contactId, channel, contactName: name, text, messageId: waiting[waiting.length - 1].id, late: true };
         const r = await processInboundMessage(msg);
         const delivered = await deliver(msg, r);
-        summary.push(`${name}: ${r.status}${r.reply ? (delivered ? " — reply sent" : " — reply NOT delivered") : ""} (history +${added})`);
+        summary.push(`${name}: answered "${text.slice(0, 60)}" → ${r.status}${r.reply ? (delivered ? ", reply sent" : ", reply NOT delivered") : ""} (history +${added})`);
         logger.info("[AI catch-up] handled", { contactId: c.contactId, channel, status: r.status, delivered, reply: r.reply });
       } catch (err: any) {
         summary.push(`${name}: failed — ${err?.message}`);
