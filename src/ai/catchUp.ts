@@ -14,14 +14,15 @@ import { hasGhlApi, sendReplyToWebhook, sendSocialReply } from "./ghlMessaging";
  *   after them — inside Meta's 24-hour reply window. A chat a team member already answered after those messages is
  *   left alone; a chat a team member took over stays silent.
  * - Loads the chat's GHL history into the bot first, so it replies with the full context.
- * - Runs ONCE per CATCH_UP_RUN, only on the live server (NODE_ENV=production). To run it again after a later
- *   push, change CATCH_UP_RUN. Turn it off with AI_CATCH_UP_ON_DEPLOY=false.
+ * - Runs on EVERY deploy / server start, only on the live server (NODE_ENV=production). Safe to repeat: a message
+ *   the bot already stored is never answered again. A short lock stops two runs within CATCH_UP_LOCK_MS (quick
+ *   restarts, several processes). Turn it off with AI_CATCH_UP_ON_DEPLOY=false.
  */
 
-/** Change this value in a later push to run the catch-up again on that deploy. */
-const CATCH_UP_RUN = "2026-12-09b";
+/** Two catch-ups never start within this window of each other. */
+const CATCH_UP_LOCK_MS = 10 * 60_000;
 /** How many of the newest Instagram/Facebook chats to read. */
-const DM_CHATS_TO_CHECK = 7;
+const DM_CHATS_TO_CHECK = 3;
 /** GHL's newest conversations also hold calls / SMS / email — read this many to find the DM chats among them. */
 const CONVERSATIONS_TO_SCAN = 60;
 /** Messages newer than this may still be on their way through the webhook — leave them to it. */
@@ -135,13 +136,18 @@ export const runMissedChatCatchUp = async () => {
     return;
   }
 
-  // Claim this run atomically: one server, once per CATCH_UP_RUN, never again after a restart
+  // Claim this run atomically: only one catch-up per CATCH_UP_LOCK_MS, whichever process gets here first
+  const startedAt = new Date();
+  const runId = `deploy-${startedAt.toISOString()}`;
   const claimed = await (SystemSettings as any).findOneAndUpdate(
-    { aiCatchUpRun: { $ne: CATCH_UP_RUN } },
-    { $set: { aiCatchUpRun: CATCH_UP_RUN, aiCatchUpAt: new Date() } },
+    { $or: [{ aiCatchUpAt: { $exists: false } }, { aiCatchUpAt: null }, { aiCatchUpAt: { $lt: new Date(startedAt.getTime() - CATCH_UP_LOCK_MS) } }] },
+    { $set: { aiCatchUpRun: runId, aiCatchUpAt: startedAt } },
     { new: true }
   );
-  if (!claimed) return;
+  if (!claimed) {
+    logger.info("[AI catch-up] skipped — another catch-up ran in the last 10 minutes");
+    return;
+  }
 
   const summary: string[] = [];
   try {
@@ -213,10 +219,10 @@ export const runMissedChatCatchUp = async () => {
   } catch (err: any) {
     logger.error("[AI catch-up] failed", { error: err?.message });
   }
-  logger.info(`[AI catch-up] ${CATCH_UP_RUN} done:\n${summary.join("\n") || "nothing waiting"}`);
+  logger.info(`[AI catch-up] ${runId} done:\n${summary.join("\n") || "nothing waiting"}`);
 };
 
-/** Called once at boot: waits a minute (server + database settled), then runs the catch-up if it hasn't run yet. */
+/** Called at every boot: waits a minute (server + database settled), then answers missed DMs in the newest chats. */
 export const scheduleMissedChatCatchUp = () => {
   setTimeout(() => void runMissedChatCatchUp().catch((err) => logger.error("[AI catch-up] crashed", { error: err?.message })), START_DELAY_MS);
 };
