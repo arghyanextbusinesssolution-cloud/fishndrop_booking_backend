@@ -61,3 +61,7 @@ export { buildBookingPayload } from "./payloads/booking.payload";
 export { dispatchToGHL } from "./client";
 export type { DispatchResult } from "./client";
 export type * from "./types";
+
+// Event-services vendors (DJ, chef, photographer, videographer)
+export { sendGHLVendorEvent, isGhlVendorNotifyEnabled } from "./triggers/vendor/vendorNotification.trigger";
+export type { VendorGhlEvent, VendorGhlRecipient } from "./triggers/vendor/vendorNotification.trigger";

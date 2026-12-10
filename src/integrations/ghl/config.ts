@@ -21,7 +21,8 @@ export type GHLWebhookKey =
   | "bookingSync"
   | "aiReply"
   | "aiHandoff"
-  | "aiWalkthrough";
+  | "aiWalkthrough"
+  | "vendor";
 
 interface WebhookDefinition {
   envVars: string[];
@@ -89,6 +90,13 @@ const WEBHOOKS: Record<GHLWebhookKey, WebhookDefinition> = {
   aiWalkthrough: {
     envVars: ["GHL_WALKTHROUGH_WEBHOOK_URL", "GHL_AI_HANDOFF_WEBHOOK_URL"],
     fallback: `${HOOK_BASE}/5bd6e536-98a1-401e-ac09-489e4eabc593`
+  },
+  // Event-services vendors (DJ, chef, photo, video): signup, approval, rate changes, booking requests/payments.
+  // One webhook for every vendor notification — the GHL workflow branches on "event" / "recipient".
+  // No fallback: until GHL_VENDOR_WEBHOOK_URL is set, vendor notifications go out by email instead.
+  vendor: {
+    envVars: ["GHL_VENDOR_WEBHOOK_URL"],
+    fallback: ""
   }
 };
 
