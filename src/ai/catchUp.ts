@@ -3,6 +3,7 @@ import AiConversation from "../models/AiConversation";
 import SystemSettings from "../models/SystemSettings";
 import { processInboundMessage } from "./assistant.service";
 import { hasGhlApi, sendReplyToWebhook, sendSocialReply } from "./ghlMessaging";
+import { idleNudgeMessage } from "./idleNudge";
 
 /**
  * Catch-up after a deploy: answers Instagram / Facebook DMs that never reached the bot (e.g. GHL's webhook was
@@ -54,7 +55,14 @@ interface GhlMessage {
   body?: string;
   dateAdded: string;
   messageType?: string;
+  source?: string;
+  userId?: string;
 }
+
+/** Outbound messages GHL sent by itself (workflows, bulk sends, campaigns, API) — not a person answering. */
+const AUTOMATED_SOURCE = /workflow|bulk|campaign|automation|api|trigger|drip|broadcast/i;
+const isHumanReply = (m: GhlMessage) => m.direction === "outbound" && Boolean(m.userId) && !AUTOMATED_SOURCE.test(m.source || "");
+const textOf = (m: { body?: string; content?: string }) => String(m.body ?? m.content ?? "").trim();
 
 const recentConversations = async (): Promise<any[]> => {
   const url = new URL(`${API}/conversations/search`);
@@ -151,7 +159,11 @@ export const runMissedChatCatchUp = async () => {
 
   const summary: string[] = [];
   try {
-    const convs = (await recentConversations()).filter((c) => channelOf(c.lastMessageType) && c.contactId).slice(0, DM_CHATS_TO_CHECK);
+    // The newest DM chats where the CUSTOMER wrote last — chats ending in our own message (or a bulk blast) aren't waiting
+    const convs = (await recentConversations())
+      .filter((c) => channelOf(c.lastMessageType) && c.contactId)
+      .filter((c) => !c.lastMessageDirection || String(c.lastMessageDirection).toLowerCase() === "inbound")
+      .slice(0, DM_CHATS_TO_CHECK);
     const now = Date.now();
 
     for (const c of convs) {
@@ -161,24 +173,23 @@ export const runMissedChatCatchUp = async () => {
         const history = await conversationMessages(c.id);
         const conv: any = await AiConversation.findOne({ contactId: c.contactId }).select("messages").lean();
         const stored: any[] = conv?.messages || [];
-        const storedUser = new Set(stored.filter((m) => m.role === "user").map((m) => String(m.content).trim()));
-        const storedOurs = new Set(stored.filter((m) => m.role !== "user").map((m) => String(m.content).trim()));
-        const lastStoredUserAt = stored.filter((m) => m.role === "user").reduce((t, m) => Math.max(t, new Date(m.at).getTime()), 0);
+        // What the bot really said — its "no reply" follow-up doesn't count as an answer
+        const nudges = new Set([idleNudgeMessage(false), idleNudgeMessage(true)].map((t) => t.trim()));
+        const botAnswers = new Set(stored.filter((m) => m.role === "assistant").map(textOf).filter((t) => t && !nudges.has(t)));
 
-        // The customer messages the bot never got: newer than the last one it stored and not stored already.
-        // No chat record at all → only the customer's last unanswered messages.
-        let waiting: GhlMessage[];
-        if (stored.length) {
-          waiting = history.filter(
-            (m) => m.direction === "inbound" && new Date(m.dateAdded).getTime() > lastStoredUserAt && !storedUser.has(String(m.body || "").trim())
-          );
-        } else {
-          let i = history.length;
-          while (i > 0 && history[i - 1].direction === "inbound") i--;
-          waiting = history.slice(i);
-        }
+        // Decided from the GHL chat itself (not from our database, which may hold a message the bot never answered):
+        // the customer is waiting when they wrote after the last real answer — a bot reply or a team member's reply.
+        // Workflow / bulk / campaign messages (e.g. a "Thank you for your interest" blast) are not answers.
+        const isAnswer = (m: GhlMessage) => m.direction === "outbound" && (botAnswers.has(textOf(m)) || isHumanReply(m));
+        // Also the bot's own last saved reply, in case GHL's copy of its text differs slightly (never answer twice)
+        const lastBotReplyAt = stored
+          .filter((m) => m.role === "assistant" && m.at && !nudges.has(textOf(m)))
+          .reduce((t, m) => Math.max(t, new Date(m.at).getTime()), 0);
+        const lastAnswerAt = Math.max(lastBotReplyAt, ...history.filter(isAnswer).map((m) => new Date(m.dateAdded).getTime()));
         // Only real text — a lone "." or emoji isn't something to answer
-        waiting = waiting.filter((m) => /[\p{L}\p{N}]/u.test(m.body || ""));
+        const waiting = history
+          .filter((m) => m.direction === "inbound" && new Date(m.dateAdded).getTime() > lastAnswerAt && /[\p{L}\p{N}]/u.test(m.body || ""))
+          .slice(-5);
         if (!waiting.length) {
           summary.push(`${name}: nothing missed`);
           continue;
@@ -193,19 +204,17 @@ export const runMissedChatCatchUp = async () => {
           summary.push(`${name}: skipped (older than 23h — Instagram/Facebook won't deliver)`);
           continue;
         }
-        // A person already answered after those messages (a reply the bot didn't write) → leave it to them
-        const answeredByTeam = history.some(
-          (m) => m.direction === "outbound" && new Date(m.dateAdded).getTime() > first && !storedOurs.has(String(m.body || "").trim())
-        );
-        if (answeredByTeam) {
-          summary.push(`${name}: skipped (a team member already replied)`);
-          continue;
-        }
+        // (A team member who replied after those messages counts as an answer above, so such chats never get here.
+        //  A chat a team member took over stays silent inside processInboundMessage.)
 
-        const before = history.filter((m) => new Date(m.dateAdded).getTime() < first);
+        // Context for the bot: the earlier chat, minus automated blasts it should not treat as something it or staff said
+        const before = history.filter(
+          (m) => new Date(m.dateAdded).getTime() < first && (m.direction === "inbound" || isAnswer(m))
+        );
         const added = await syncHistory(c.contactId, channel, name, before);
         const text = waiting.map((m) => String(m.body).trim()).join(" / ");
-        const msg = { contactId: c.contactId, channel, contactName: name, text, messageId: waiting[waiting.length - 1].id, late: true };
+        // Own id: the webhook may have recorded this GHL message id without the reply ever going out
+        const msg = { contactId: c.contactId, channel, contactName: name, text, messageId: `catchup:${waiting[waiting.length - 1].id}`, late: true };
         const r = await processInboundMessage(msg);
         const delivered = await deliver(msg, r);
         summary.push(`${name}: answered "${text.slice(0, 60)}" → ${r.status}${r.reply ? (delivered ? ", reply sent" : ", reply NOT delivered") : ""} (history +${added})`);
